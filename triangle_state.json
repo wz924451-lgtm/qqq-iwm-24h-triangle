@@ -8,6 +8,11 @@
       ],
       "last_bar": "2026-12-07T02:50:00-05:00",
       "data_mode": "basic_hybrid"
+    },
+    "IWM": {
+      "seen": [],
+      "last_bar": "2026-12-07T04:15:00-05:00",
+      "data_mode": "basic_hybrid"
     }
   }
 }
