@@ -6,14 +6,19 @@
         "eab525849995082e000c0f0539122e03798418ede9c59c5d47f216a581022b24",
         "0c316fcd144f0742fcfda9010f4fd55784730e35ef4757bb6b20c22ac20c22bf",
         "d2e8134852f96c3c399c4974ef070004e905fdee11aa5336020e353c45a34701",
-        "3661ca9e07c4871badd5a47b8b9096df8fd8fd6c669572839683cd7c46a896a8"
+        "3661ca9e07c4871badd5a47b8b9096df8fd8fd6c669572839683cd7c46a896a8",
+        "625065d6d2be0d4e0ea02e2d026a645df42a70ba2615ddfd6208b06389f5d15d",
+        "989efae951400eeeb8ebb6f8cd392ef5c89305567a509fb4e6e1b2fd85f92ad4",
+        "02da9471764c44665496cb16251827323b257b1e6a487558dec99bfc1a105473"
       ],
-      "last_bar": "2026-12-07T11:25:00-05:00",
+      "last_bar": "2026-12-07T14:55:00-05:00",
       "data_mode": "basic_hybrid"
     },
     "IWM": {
-      "seen": [],
-      "last_bar": "2026-12-07T13:25:00-05:00",
+      "seen": [
+        "8b311820f729f4f2ff3254e3d2813fa8f43745bc949e6b0c780f8b06f8f6bb42"
+      ],
+      "last_bar": "2026-12-07T14:55:00-05:00",
       "data_mode": "basic_hybrid"
     }
   }
