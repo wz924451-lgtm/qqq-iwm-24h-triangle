@@ -4,14 +4,16 @@
       "seen": [
         "4f8fbd094941a677951d54aa646618c80f6a7aa1a8c16002e33c642dc2bc4d36",
         "eab525849995082e000c0f0539122e03798418ede9c59c5d47f216a581022b24",
-        "0c316fcd144f0742fcfda9010f4fd55784730e35ef4757bb6b20c22ac20c22bf"
+        "0c316fcd144f0742fcfda9010f4fd55784730e35ef4757bb6b20c22ac20c22bf",
+        "d2e8134852f96c3c399c4974ef070004e905fdee11aa5336020e353c45a34701",
+        "3661ca9e07c4871badd5a47b8b9096df8fd8fd6c669572839683cd7c46a896a8"
       ],
-      "last_bar": "2026-12-07T02:50:00-05:00",
+      "last_bar": "2026-12-07T11:25:00-05:00",
       "data_mode": "basic_hybrid"
     },
     "IWM": {
       "seen": [],
-      "last_bar": "2026-12-07T10:15:00-05:00",
+      "last_bar": "2026-12-07T11:25:00-05:00",
       "data_mode": "basic_hybrid"
     }
   }
