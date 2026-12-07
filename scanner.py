@@ -25,7 +25,7 @@ LABELS = {'ascending_triangle':'Ascending', 'descending_triangle':'Descending', 
 
 
 def get_json(url, params):
-    key, secret = os.getenv('ALPACA_API_KEY'), os.getenv('ALPACA_SECRET_KEY')
+    key, secret = os.getenv('ALPACA_API_KEY','').strip(), os.getenv('ALPACA_SECRET_KEY','').strip()
     if not key or not secret: raise RuntimeError('Missing Alpaca secrets')
     req = Request(url+'?'+urlencode(params), headers={'APCA-API-KEY-ID':key,'APCA-API-SECRET-KEY':secret})
     try:
@@ -79,27 +79,75 @@ def bars(start,end,feed):
     return result
 
 
+def rth_bounds(row):
+    # The calendar supplies the actual regular-session open/close, including
+    # early closes. Do not assume 16:00 on shortened trading days.
+    day = row['date']
+    return tuple(pd.Timestamp(f"{day} {row[k]}",tz=NY) for k in ('open','close'))
+
+
+def hybrid_plan(now, calendar):
+    fast = cutoff(now,'plus_realtime')
+    slow = cutoff(now,'basic_delayed')
+    sessions = {pd.Timestamp(r['date']).date():rth_bounds(r) for r in calendar}
+    day = trade_date(fast-pd.Timedelta(microseconds=1))
+    end = slow
+    if day in sessions:
+        op,cl = sessions[day]
+        if fast > op:
+            end=max(slow,min(fast,cl))
+    start = end-pd.Timedelta(hours=24)
+    if trade_date(end-pd.Timedelta(microseconds=1)) not in sessions:
+        return end,[]
+    plan=[]
+    for d,(op,cl) in sorted(sessions.items()):
+        night_start=at(d-timedelta(days=1),20)
+        day_start=at(d,4)
+        day_end=at(d,20)
+        for a,b,feed in [(night_start,day_start,'boats'),
+                         (day_start,op,'sip'),(op,cl,'iex'),(cl,day_end,'sip')]:
+            lo=max(start,a)
+            hi=min(end,b,fast if feed=='iex' else slow)
+            if lo<hi: plan.append((lo,hi,feed))
+    return end,plan
+
+
 def fetch(now,mode):
-    end=cutoff(now,mode)
+    # Retain old workflow's basic_delayed value as the hybrid alias.
+    # all_delayed is available for users wanting the former all-delayed mode.
+    hybrid=mode=='basic_hybrid'
+    end=cutoff(now,'plus_realtime' if hybrid else
+               'basic_delayed' if mode=='all_delayed' else mode)
     start=end-pd.Timedelta(hours=24)
     day=trade_date(end-pd.Timedelta(microseconds=1))
     cal=get_json('https://paper-api.alpaca.markets/v2/calendar',{'start':(start.date()-timedelta(days=1)).isoformat(),'end':day.isoformat()})
-    days={pd.Timestamp(x['date']).date() for x in cal}
-    if day not in days: return {},end
+    if hybrid:
+        end,plan=hybrid_plan(now,cal)
+    else:
+        days={pd.Timestamp(x['date']).date() for x in cal}
+        if day not in days: return {},end
+        plan=list(segments(start,end,days))
     chunks={s:[] for s in SYMBOLS}
-    for a,b,feed in segments(start,end,days):
-        for s,df in bars(a,b,feed).items(): chunks[s].append(df)
+    for a,b,feed in plan:
+        for s,df in bars(a,b,feed).items():
+            df=df.copy()
+            df['_feed']=feed
+            chunks[s].append(df)
     result={}
     for s,frames in chunks.items():
         if not frames: continue
         df=pd.concat(frames).sort_index()
         df=df[~df.index.duplicated(keep='last')]
-        # Never invent candles. Avoid treating a gap as a continuous 5m sequence.
         gap=np.flatnonzero(np.diff(df.index.asi8)!=BAR.value)
         if len(gap): df=df.iloc[gap[-1]+1:]
         if df.empty or df.index[-1]+BAR!=end:
             print(f'{s}: latest expected candle missing; skip')
             continue
+        feed=df['_feed'].iloc[-1]
+        sources=','.join(dict.fromkeys(df['_feed']))
+        df=df[COLS].copy()
+        df.attrs['feed']=feed
+        df.attrs['sources']=sources
         if not np.isfinite(df.to_numpy()).all(): raise ValueError('Non-finite OHLCV')
         result[s]=df
     return result,end
@@ -191,8 +239,9 @@ def demo(send=False):
 
 def main(mode):
     if mode in ('demo','test-notification'): return demo(mode=='test-notification')
-    data_mode=os.getenv('DATA_MODE','basic_delayed')
-    if data_mode not in ('basic_delayed','plus_realtime'): raise ValueError('Invalid DATA_MODE')
+    data_mode=os.getenv('DATA_MODE','basic_hybrid')
+    if data_mode=='basic_delayed': data_mode='basic_hybrid'  # compatibility with existing workflow
+    if data_mode not in ('basic_hybrid','all_delayed','plus_realtime'): raise ValueError('Invalid DATA_MODE')
     now=pd.Timestamp.now(tz=NY)
     frames,end=fetch(now,data_mode)
     if not frames: print('No current eligible bars'); return
@@ -201,14 +250,18 @@ def main(mode):
         found=detect(df)
         found_by_id={signature(symbol,p,df):p for p in found}
         prev=state['symbols'].get(symbol)
+        feed=df.attrs.get('feed','unknown')
+        source_desc=df.attrs.get('sources',feed)
+        chart_mode=f'{data_mode} / {feed}'
+        print(f'{symbol}: latest feed={feed}, window feeds={source_desc}, cutoff={end}')
         if mode=='dry-run':
             print(f'{symbol}: {len(df)} bars, {len(found_by_id)} original patterns, cutoff {end}')
-            if found: render(df,max(found,key=lambda p:p.points[-1].index),symbol,Path(f'{symbol}_preview.png'),data_mode)
+            if found: render(df,max(found,key=lambda p:p.points[-1].index),symbol,Path(f'{symbol}_preview.png'),chart_mode)
             continue
         # Initialize without broadcasting historical patterns. Thereafter send
         # only new upstream results; exact duplicate IDs are ignored.
-        if prev is None:
-            state['symbols'][symbol]={'seen':list(found_by_id),'last_bar':df.index[-1].isoformat()}; write_state(state)
+        if prev is None or prev.get('data_mode')!=data_mode:
+            state['symbols'][symbol]={'seen':list(found_by_id),'last_bar':df.index[-1].isoformat(),'data_mode':data_mode}; write_state(state)
             print(f'{symbol}: initial baseline, {len(found_by_id)} patterns')
             continue
         if pd.Timestamp(prev['last_bar'])>=df.index[-1]: continue
@@ -217,10 +270,12 @@ def main(mode):
         if new:
             # Group distinct new results by symbol in one alert; draw latest-ending result.
             key,p=max(new,key=lambda item:item[1].points[-1].index)
-            image=Path(f'{symbol}_latest.png'); render(df,p,symbol,image,data_mode)
-            lag='历史行情延迟≥15分钟' if data_mode=='basic_delayed' else '实时行情权限（调度可能延迟）'
+            image=Path(f'{symbol}_latest.png'); render(df,p,symbol,image,chart_mode)
+            lag=('IEX实时行情（单一交易所，收盘K线；调度可能延迟）' if feed=='iex' else
+                 '历史行情延迟≥15分钟' if data_mode!='plus_realtime' else '实时行情权限（调度可能延迟）')
             message=(f'📐 {symbol} 5分钟 · 第三方原版三角形\n{lag}\n'
                      f'本次新识别 {len(new)} 个结果（可能为历史形成结构，未验证是否仍在收口）\n'
+                     f'K线数据源: {source_desc} | 最新: {feed}\n'
                      f'图示: {LABELS[p.pattern_type.value]} | 最后锚点 {df.index[p.points[-1].index]:%m-%d %H:%M} ET\n'
                      f'行情截止 {end:%m-%d %H:%M} ET | 原版: ajaygm18/chart')
             notify(message,image)
