@@ -17,9 +17,12 @@
         "ca3fbd38d2d83d1f1a95d6e83776246be6e0ba587dff775d761e0f58b6530c1b",
         "b8e3c35ec640207a0671ce3f93932fe763b247dbc9d245ad0fc888e8cd9e4e39",
         "82b8b5169590f020c40b2843e80aaaddce6778e95347c174fd3d615f1b2ce968",
-        "07e2e5797186817e2bdb9248663204976162b36e461a74497433fc148613c471"
+        "07e2e5797186817e2bdb9248663204976162b36e461a74497433fc148613c471",
+        "f6e941e589441ca40e5d2589077c30f76d4e39d0222bdfc6ca186b95c81114bf",
+        "ba75cb37ed535e50e6fb3a1e4a5a86c8905ff6c5ea4d0a5e716dc7bf276740f4",
+        "2a54883b3b83f33d143726ab2e6194f3d893586e2cd0a25ce0f6c5d142fcd161"
       ],
-      "last_bar": "2026-12-08T09:50:00-05:00",
+      "last_bar": "2026-12-08T10:50:00-05:00",
       "data_mode": "basic_hybrid"
     },
     "IWM": {
@@ -53,12 +56,12 @@
     },
     "IWM:10m": {
       "seen": [],
-      "last_bar": "2026-12-08T09:40:00-05:00",
+      "last_bar": "2026-12-08T10:40:00-05:00",
       "data_mode": "basic_hybrid"
     },
     "IWM:15m": {
       "seen": [],
-      "last_bar": "2026-12-08T09:30:00-05:00",
+      "last_bar": "2026-12-08T10:30:00-05:00",
       "data_mode": "basic_hybrid"
     }
   }
