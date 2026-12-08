@@ -56,12 +56,12 @@
     },
     "IWM:10m": {
       "seen": [],
-      "last_bar": "2026-12-08T10:40:00-05:00",
+      "last_bar": "2026-12-08T11:50:00-05:00",
       "data_mode": "basic_hybrid"
     },
     "IWM:15m": {
       "seen": [],
-      "last_bar": "2026-12-08T10:30:00-05:00",
+      "last_bar": "2026-12-08T11:45:00-05:00",
       "data_mode": "basic_hybrid"
     }
   }
