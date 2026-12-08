@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""24/5 QQQ/IWM adapter; original ajaygm18/chart detector, no trade execution."""
+"""24/5 QQQ/IWM 5/10/15-minute adapter; original ajaygm18/chart detector, no trade execution."""
 from __future__ import annotations
 import argparse, hashlib, json, os
 from datetime import timedelta
@@ -19,6 +19,7 @@ import pattern_detection as original
 NY = ZoneInfo('America/New_York')
 SYMBOLS = ('QQQ', 'IWM')
 BAR = pd.Timedelta(minutes=5)
+TIMEFRAMES = (5, 10, 15)
 COLS = ['open','high','low','close','volume']
 STATE = Path('triangle_state.json')
 LABELS = {'ascending_triangle':'Ascending', 'descending_triangle':'Descending', 'symmetrical_triangle':'Symmetrical'}
@@ -145,12 +146,35 @@ def fetch(now,mode):
             continue
         feed=df['_feed'].iloc[-1]
         sources=','.join(dict.fromkeys(df['_feed']))
+        feed_by_bar={t.isoformat():str(f) for t,f in df['_feed'].items()}
         df=df[COLS].copy()
+        df.attrs['feed_by_bar']=feed_by_bar
         df.attrs['feed']=feed
         df.attrs['sources']=sources
         if not np.isfinite(df.to_numpy()).all(): raise ValueError('Non-finite OHLCV')
         result[s]=df
     return result,end
+
+
+def aggregate(df, minutes):
+    """Build only complete aligned candles from genuine consecutive 5m bars."""
+    if minutes == 5:
+        return df
+    if minutes not in TIMEFRAMES:
+        raise ValueError("Unsupported timeframe")
+    rule=f"{minutes}min"
+    n=minutes//5
+    grouped=df.resample(rule,origin="start_day",label="left",closed="left")
+    out=grouped.agg({"open":"first","high":"max","low":"min","close":"last","volume":"sum"})
+    out=out.loc[grouped["close"].count()==n].dropna()
+    # The base frame is contiguous and on the 5m grid. No partial candle,
+    # no forward-filled OHLC, and no bridging a missing interval.
+    step=pd.Timedelta(minutes=minutes)
+    gaps=np.flatnonzero(np.diff(out.index.asi8)!=step.value)
+    if len(gaps):
+        out=out.iloc[gaps[-1]+1:]
+    out.attrs.update(df.attrs)
+    return out
 
 
 def detect(df):
@@ -168,7 +192,7 @@ def signature(symbol,pattern,df):
     return hashlib.sha256(json.dumps([symbol,pattern.pattern_type.value,anchors]).encode()).hexdigest()
 
 
-def render(df,pattern,symbol,path,mode):
+def render(df,pattern,symbol,path,mode,minutes=5):
     """Draw the same first/last peak and valley endpoints used by the original
     slope calculation. There is no alternate line fit or recognition logic."""
     first=min(p.index for p in pattern.points); last=max(p.index for p in pattern.points)
@@ -187,7 +211,7 @@ def render(df,pattern,symbol,path,mode):
     ticks=list(range(lo,hi,max(1,(hi-lo)//7)))
     ax.set_xticks(ticks, [df.index[i].strftime('%m-%d %H:%M') for i in ticks],rotation=25)
     ax.tick_params(colors='#d4dce8'); ax.grid(alpha=.15)
-    ax.set_title(f'{symbol} | 5m | {LABELS[pattern.pattern_type.value]} triangle | {mode}',color='white')
+    ax.set_title(f'{symbol} | {minutes}m | {LABELS[pattern.pattern_type.value]} triangle | {mode}',color='white')
     fig.tight_layout(); fig.savefig(path,dpi=130); plt.close(fig)
 
 
@@ -246,45 +270,52 @@ def main(mode):
     frames,end=fetch(now,data_mode)
     if not frames: print('No current eligible bars'); return
     state=json.loads(STATE.read_text()) if STATE.exists() else {'symbols':{}}
-    for symbol,df in frames.items():
-        found=detect(df)
-        found_by_id={signature(symbol,p,df):p for p in found}
-        prev=state['symbols'].get(symbol)
-        feed=df.attrs.get('feed','unknown')
-        source_desc=df.attrs.get('sources',feed)
-        chart_mode=f'{data_mode} / {feed}'
-        print(f'{symbol}: latest feed={feed}, window feeds={source_desc}, cutoff={end}')
-        if mode=='dry-run':
-            print(f'{symbol}: {len(df)} bars, {len(found_by_id)} original patterns, cutoff {end}')
-            if found: render(df,max(found,key=lambda p:p.points[-1].index),symbol,Path(f'{symbol}_preview.png'),chart_mode)
-            continue
-        # Initialize without broadcasting historical patterns. Thereafter send
-        # only new upstream results; exact duplicate IDs are ignored.
-        if prev is None or prev.get('data_mode')!=data_mode:
-            state['symbols'][symbol]={'seen':list(found_by_id),'last_bar':df.index[-1].isoformat(),'data_mode':data_mode}; write_state(state)
-            print(f'{symbol}: initial baseline, {len(found_by_id)} patterns')
-            continue
-        if pd.Timestamp(prev['last_bar'])>=df.index[-1]: continue
-        seen=set(prev['seen']); new=[(k,p) for k,p in found_by_id.items() if k not in seen]
-        # Store only hashes; no prices or secrets in public repo state.
-        if new:
-            # Group distinct new results by symbol in one alert; draw latest-ending result.
-            key,p=max(new,key=lambda item:item[1].points[-1].index)
-            image=Path(f'{symbol}_latest.png'); render(df,p,symbol,image,chart_mode)
-            lag=('IEX实时行情（单一交易所，收盘K线；调度可能延迟）' if feed=='iex' else
-                 '历史行情延迟≥15分钟' if data_mode!='plus_realtime' else '实时行情权限（调度可能延迟）')
-            message=(f'📐 {symbol} 5分钟 · 第三方原版三角形\n{lag}\n'
-                     f'本次新识别 {len(new)} 个结果（可能为历史形成结构，未验证是否仍在收口）\n'
-                     f'K线数据源: {source_desc} | 最新: {feed}\n'
-                     f'图示: {LABELS[p.pattern_type.value]} | 最后锚点 {df.index[p.points[-1].index]:%m-%d %H:%M} ET\n'
-                     f'行情截止 {end:%m-%d %H:%M} ET | 原版: ajaygm18/chart')
-            notify(message,image)
-        # Keep previously notified identifiers while any still occur in the 24h window.
-        # Bounded state avoids indefinitely growing public files.
-        if new or not prev['seen']:
-            prev['seen']=list(dict.fromkeys([*prev['seen'],*found_by_id]))[-12000:]
-            prev['last_bar']=df.index[-1].isoformat(); write_state(state)
-        print(f'{symbol}: {len(found_by_id)} patterns, {len(new)} new')
+    for symbol,base_df in frames.items():
+        for minutes in TIMEFRAMES:
+            df=aggregate(base_df,minutes)
+            if df.empty:
+                continue
+            tf_key=symbol if minutes==5 else f"{symbol}:{minutes}m"
+            tf_end=df.index[-1]+pd.Timedelta(minutes=minutes)
+            # Keep 5m legacy IDs/state; higher periods have independent namespaces.
+            found=detect(df)
+            found_by_id={signature(tf_key,p,df):p for p in found}
+            prev=state['symbols'].get(tf_key)
+            feed=df.attrs.get('feed_by_bar',{}).get((tf_end-BAR).isoformat(),df.attrs.get('feed','unknown'))
+            source_desc=df.attrs.get('sources',feed)
+            chart_mode=f'{data_mode} / {feed}'
+            print(f'{symbol} {minutes}m: latest feed={feed}, window feeds={source_desc}, cutoff={tf_end}')
+            if mode=='dry-run':
+                print(f'{symbol} {minutes}m: {len(df)} bars, {len(found_by_id)} original patterns, cutoff {tf_end}')
+                if found: render(df,max(found,key=lambda p:p.points[-1].index),symbol,Path(f'{symbol}_{minutes}m_preview.png'),chart_mode,minutes)
+                continue
+            # Initialize without broadcasting historical patterns. Thereafter send
+            # only new upstream results; exact duplicate IDs are ignored.
+            if prev is None or prev.get('data_mode')!=data_mode:
+                state['symbols'][tf_key]={'seen':list(found_by_id),'last_bar':df.index[-1].isoformat(),'data_mode':data_mode}; write_state(state)
+                print(f'{symbol} {minutes}m: initial baseline, {len(found_by_id)} patterns')
+                continue
+            if pd.Timestamp(prev['last_bar'])>=df.index[-1]: continue
+            seen=set(prev['seen']); new=[(k,p) for k,p in found_by_id.items() if k not in seen]
+            # Store only hashes; no prices or secrets in public repo state.
+            if new:
+                # Group distinct new results by symbol in one alert; draw latest-ending result.
+                key,p=max(new,key=lambda item:item[1].points[-1].index)
+                image=Path(f'{symbol}_{minutes}m_latest.png'); render(df,p,symbol,image,chart_mode,minutes)
+                lag=('IEX实时行情（单一交易所，收盘K线；调度可能延迟）' if feed=='iex' else
+                     '历史行情延迟≥15分钟' if data_mode!='plus_realtime' else '实时行情权限（调度可能延迟）')
+                message=(f'📐 {symbol} {minutes}分钟 · 第三方原版三角形\n{lag}\n'
+                         f'本次新识别 {len(new)} 个结果（可能为历史形成结构，未验证是否仍在收口）\n'
+                         f'K线数据源: {source_desc} | 最新: {feed}\n'
+                         f'图示: {LABELS[p.pattern_type.value]} | 最后锚点 {df.index[p.points[-1].index]:%m-%d %H:%M} ET\n'
+                         f'行情截止 {tf_end:%m-%d %H:%M} ET | 原版: ajaygm18/chart')
+                notify(message,image)
+            # Keep previously notified identifiers while any still occur in the 24h window.
+            # Bounded state avoids indefinitely growing public files.
+            if new or not prev['seen']:
+                prev['seen']=list(dict.fromkeys([*prev['seen'],*found_by_id]))[-12000:]
+                prev['last_bar']=df.index[-1].isoformat(); write_state(state)
+            print(f'{symbol} {minutes}m: {len(found_by_id)} patterns, {len(new)} new')
 
 
 if __name__=='__main__':
