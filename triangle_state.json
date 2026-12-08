@@ -26,6 +26,23 @@
       ],
       "last_bar": "2026-12-07T16:35:00-05:00",
       "data_mode": "basic_hybrid"
+    },
+    "QQQ:10m": {
+      "seen": [
+        "363c43d7c35ef9ae085491da4f5bb5d05857f2af8e45426accaafd97a95ee48a"
+      ],
+      "last_bar": "2026-12-07T22:00:00-05:00",
+      "data_mode": "basic_hybrid"
+    },
+    "QQQ:15m": {
+      "seen": [
+        "114b123d79f441a2903e31bdc8c2463cb4915289e4ca30e240f515b79fa4617e",
+        "466b0e03c01f6d1dc9c9d6e9cb68c12bb8265d8eef942adb19694333b6106f71",
+        "7fe8b800d3f0b7c0a2941afe9146b5074d013477789556b02805e70921be902f",
+        "4a7bed4d27c054d804f65734aad119fe0a5be71208ee286376ef81e19d1dcd70"
+      ],
+      "last_bar": "2026-12-07T22:00:00-05:00",
+      "data_mode": "basic_hybrid"
     }
   }
 }
