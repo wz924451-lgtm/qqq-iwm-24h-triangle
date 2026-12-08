@@ -179,7 +179,7 @@ def aggregate(df, minutes):
 
 def detect(df):
     # Exact upstream default parameters. Only call its triangle branch, not
-    # unrelated patterns. No extra geometry / score / volume / apex filters.
+    # unrelated patterns. Geometry is validated separately before notification.
     detector=original.PatternDetector()
     if len(df)<detector.min_pattern_length: return []
     peaks,valleys=detector._find_peaks_and_valleys(df,'close')
@@ -192,25 +192,95 @@ def signature(symbol,pattern,df):
     return hashlib.sha256(json.dumps([symbol,pattern.pattern_type.value,anchors]).encode()).hexdigest()
 
 
-def render(df,pattern,symbol,path,mode,minutes=5):
-    """Draw the same first/last peak and valley endpoints used by the original
-    slope calculation. There is no alternate line fit or recognition logic."""
-    first=min(p.index for p in pattern.points); last=max(p.index for p in pattern.points)
-    lo=max(0,first-3); hi=min(len(df),last+6)
-    fig,ax=plt.subplots(figsize=(10,5),facecolor='#101827')
+def geometry(df, pattern, minutes=5):
+    """Validate upstream candidates against actual candle wicks, without
+    rewriting the upstream detector or manufacturing independent candidates."""
+    pts=sorted(pattern.points,key=lambda p:p.index)
+    if len(pts)<4 or len({p.index for p in pts})!=len(pts): return None
+    peaks=[p.index for p in pts if p.type=='peak']
+    valleys=[p.index for p in pts if p.type=='valley']
+    if len(peaks)<2 or len(valleys)<2: return None
+    first,last=pts[0].index,pts[-1].index
+    latest=len(df)-1
+    # Four alternating swings, at least 12 bars, no stale historical shapes.
+    if last-first+1<12 or latest-last>3: return None
+    transitions=sum(a.type!=b.type for a,b in zip(pts,pts[1:]))
+    if transitions<3: return None
+    high=df.high.to_numpy(float); low=df.low.to_numpy(float)
+    close=df.close.to_numpy(float); opening=df.open.to_numpy(float)
+    # ATR uses only already closed candles.
+    prev=np.r_[close[0],close[:-1]]
+    tr=np.maximum(high-low,np.maximum(abs(high-prev),abs(low-prev)))
+    atr=float(np.median(tr[max(first,latest-19):latest+1]))
+    if not np.isfinite(atr) or atr<=0: return None
+    u0,u1=peaks[0],peaks[-1]; l0,l1=valleys[0],valleys[-1]
+    mu=(high[u1]-high[u0])/(u1-u0); ml=(low[l1]-low[l0])/(l1-l0)
+    bu=high[u0]-mu*u0; bl=low[l0]-ml*l0
+    common=max(u0,l0)
+    if common>=last or ml<=mu: return None
+    width0=(mu-ml)*common+bu-bl
+    widthnow=(mu-ml)*latest+bu-bl
+    if width0<2*atr or not 0<widthnow<=0.75*width0: return None
+    apex=(bu-bl)/(ml-mu)
+    # A valid current triangle has a future intersection; cap extremely
+    # distant theoretical crossings to avoid nearly parallel fake triangles.
+    if not np.isfinite(apex) or not latest+1<apex<=latest+(last-first): return None
+    kind=pattern.pattern_type.value
+    flat=.25*atr
+    duration=last-first
+    if kind=='symmetrical_triangle' and not (mu*duration<-flat and ml*duration>flat): return None
+    if kind=='ascending_triangle' and not (abs(mu*duration)<=flat and ml*duration>flat): return None
+    if kind=='descending_triangle' and not (mu*duration<-flat and abs(ml*duration)<=flat): return None
+    # Every intermediate pivot must actually touch the corresponding line.
+    if any(abs(high[i]-(mu*i+bu))>.4*atr for i in peaks): return None
+    if any(abs(low[i]-(ml*i+bl))>.4*atr for i in valleys): return None
+    # Check the entire visible section of each trend line, including the
+    # earlier anchor before both sides overlap.
+    ui=np.arange(u0,common); li=np.arange(l0,common)
+    if np.any(np.maximum(opening[ui],close[ui])>mu*ui+bu+.08*atr): return None
+    if np.any(np.minimum(opening[li],close[li])<ml*li+bl-.08*atr): return None
+    if np.any(high[ui]>mu*ui+bu+.45*atr) or np.any(low[li]<ml*li+bl-.45*atr): return None
+    ix=np.arange(common,latest+1)
+    upper=mu*ix+bu; lower=ml*ix+bl
+    body_hi=np.maximum(opening[ix],close[ix]); body_lo=np.minimum(opening[ix],close[ix])
+    # Reject any material body crossing; tolerate bounded isolated wicks only.
+    if np.any(body_hi>upper+.08*atr) or np.any(body_lo<lower-.08*atr): return None
+    outside=np.maximum(high[ix]-upper,lower-low[ix])
+    if np.any(outside>.45*atr) or np.mean(outside<=.12*atr)<.9: return None
+    # No meaningful breach since the last anchor, including the latest bar.
+    tail=ix>=last
+    if np.any(outside[tail]>.12*atr): return None
+    return dict(first=first,last=last,common=common,apex=apex,mu=mu,ml=ml,bu=bu,bl=bl,
+                minutes_to_apex=(apex-(latest+1))*minutes,ratio=widthnow/width0,
+                peaks=peaks,valleys=valleys)
+
+
+def render(df,pattern,symbol,path,mode,minutes=5,geom=None):
+    """Plot actual wick anchors and the validated enclosing trend lines."""
+    g=geom or geometry(df,pattern,minutes)
+    if not g: raise ValueError('Cannot render invalid triangle')
+    lo=max(0,g['first']-3); hi=len(df)
+    latest=hi-1
+    fig,ax=plt.subplots(figsize=(11,6),facecolor='#101827')
     ax.set_facecolor('#101827')
     for i in range(lo,hi):
         row=df.iloc[i]; color='#25b982' if row.close>=row.open else '#ed686b'
         ax.vlines(i,row.low,row.high,color=color,linewidth=1)
         ax.add_patch(plt.Rectangle((i-.28,min(row.open,row.close)),.56,max(abs(row.close-row.open),.0001),color=color))
-    for point_type in ('peak','valley'):
-        pts=[p for p in pattern.points if p.type==point_type]
-        a,b=pts[0],pts[-1]
-        ax.plot([a.index,b.index],[a.price,b.price],color='#56a6f8',lw=2)
-        ax.scatter([p.index for p in pts],[p.price for p in pts],color='#56a6f8',s=12)
+    end=min(g['apex'],latest+6)
+    for side,ix,m,b,col in [('upper',g['peaks'],g['mu'],g['bu'],'high'),
+                            ('lower',g['valleys'],g['ml'],g['bl'],'low')]:
+        x0=ix[0]
+        ax.plot([x0,latest],[m*x0+b,m*latest+b],color='#56a6f8',lw=2)
+        ax.plot([latest,end],[m*latest+b,m*end+b],color='#56a6f8',lw=1.5,ls='--')
+        ax.scatter(ix,df[col].iloc[ix],color='#fbbf24',s=22,zorder=5)
+    if g['apex']<=latest+6:
+        ax.scatter([g['apex']],[g['mu']*g['apex']+g['bu']],color='#fbbf24',s=25,zorder=5)
+        ax.annotate('Apex',(g['apex'],g['mu']*g['apex']+g['bu']),xytext=(3,8),textcoords='offset points',color='#fbbf24',fontsize=9)
     ticks=list(range(lo,hi,max(1,(hi-lo)//7)))
-    ax.set_xticks(ticks, [df.index[i].strftime('%m-%d %H:%M') for i in ticks],rotation=25)
+    ax.set_xticks(ticks,[df.index[i].strftime('%m-%d %H:%M') for i in ticks],rotation=25)
     ax.tick_params(colors='#d4dce8'); ax.grid(alpha=.15)
+    ax.set_xlim(lo-1,end+1)
     ax.set_title(f'{symbol} | {minutes}m | {LABELS[pattern.pattern_type.value]} triangle | {mode}',color='white')
     fig.tight_layout(); fig.savefig(path,dpi=130); plt.close(fig)
 
@@ -251,12 +321,13 @@ def write_state(state):
 
 
 def demo(send=False):
-    t=pd.date_range('2026-12-01 08:00',periods=48,freq='5min',tz=NY)
-    x=np.arange(len(t)); close=600+(5-.085*x)*np.sin(x*np.pi/3)
-    df=pd.DataFrame({'open':close-.05,'high':close+.2,'low':close-.2,'close':close,'volume':1000},index=t)
-    found=detect(df)
-    if not found: raise RuntimeError('Original algorithm did not detect demo pattern')
-    p=found[-1]; image=Path('demo.png'); render(df,p,'QQQ',image,'SIMULATED')
+    t=pd.date_range('2026-12-01 08:00',periods=47,freq='5min',tz=NY)
+    x=np.arange(len(t)); close=600+(5-.09*x)*np.sin(x*np.pi/3)
+    df=pd.DataFrame({'open':close-.015*np.cos(x),'high':close+.04,'low':close-.04,'close':close,'volume':1000.},index=t)
+    found=[(p,geometry(df,p,5)) for p in detect(df)]
+    found=[(p,g) for p,g in found if g]
+    if not found: raise RuntimeError('No validated demo triangle')
+    p,g=max(found,key=lambda item:(item[1]['last'],item[1]['last']-item[1]['first'])); image=Path('demo.png'); render(df,p,'QQQ',image,'SIMULATED',5,g)
     if send: notify('🧪 QQQ / IWM 三角形通知测试（模拟K线，非交易信号）',image)
     print(f'Demo: {len(found)} original patterns; {image}')
 
@@ -278,8 +349,15 @@ def main(mode):
             tf_key=symbol if minutes==5 else f"{symbol}:{minutes}m"
             tf_end=df.index[-1]+pd.Timedelta(minutes=minutes)
             # Keep 5m legacy IDs/state; higher periods have independent namespaces.
-            found=detect(df)
+            raw=detect(df)
+            found=[]
+            geometries={}
+            for p in raw:
+                g=geometry(df,p,minutes)
+                if g:
+                    found.append(p); geometries[id(p)]=g
             found_by_id={signature(tf_key,p,df):p for p in found}
+            print(f'{symbol} {minutes}m: upstream {len(raw)}, geometry passed {len(found_by_id)}')
             prev=state['symbols'].get(tf_key)
             feed=df.attrs.get('feed_by_bar',{}).get((tf_end-BAR).isoformat(),df.attrs.get('feed','unknown'))
             source_desc=df.attrs.get('sources',feed)
@@ -287,7 +365,7 @@ def main(mode):
             print(f'{symbol} {minutes}m: latest feed={feed}, window feeds={source_desc}, cutoff={tf_end}')
             if mode=='dry-run':
                 print(f'{symbol} {minutes}m: {len(df)} bars, {len(found_by_id)} original patterns, cutoff {tf_end}')
-                if found: render(df,max(found,key=lambda p:p.points[-1].index),symbol,Path(f'{symbol}_{minutes}m_preview.png'),chart_mode,minutes)
+                if found: render(df,max(found,key=lambda p:(geometries[id(p)]['last'],geometries[id(p)]['last']-geometries[id(p)]['first'])),symbol,Path(f'{symbol}_{minutes}m_preview.png'),chart_mode,minutes)
                 continue
             # Initialize without broadcasting historical patterns. Thereafter send
             # only new upstream results; exact duplicate IDs are ignored.
@@ -300,12 +378,13 @@ def main(mode):
             # Store only hashes; no prices or secrets in public repo state.
             if new:
                 # Group distinct new results by symbol in one alert; draw latest-ending result.
-                key,p=max(new,key=lambda item:item[1].points[-1].index)
-                image=Path(f'{symbol}_{minutes}m_latest.png'); render(df,p,symbol,image,chart_mode,minutes)
+                key,p=max(new,key=lambda item:(geometries[id(item[1])]['last'],geometries[id(item[1])]['last']-geometries[id(item[1])]['first']))
+                g=geometries[id(p)]
+                image=Path(f'{symbol}_{minutes}m_latest.png'); render(df,p,symbol,image,chart_mode,minutes,g)
                 lag=('IEX实时行情（单一交易所，收盘K线；调度可能延迟）' if feed=='iex' else
                      '历史行情延迟≥15分钟' if data_mode!='plus_realtime' else '实时行情权限（调度可能延迟）')
-                message=(f'📐 {symbol} {minutes}分钟 · 第三方原版三角形\n{lag}\n'
-                         f'本次新识别 {len(new)} 个结果（可能为历史形成结构，未验证是否仍在收口）\n'
+                message=(f'📐 {symbol} {minutes}分钟 · 第三方原版候选 · K线几何复核\n{lag}\n'
+                         f'已通过边线与K线约束；理论交点约 {g["minutes_to_apex"]:.1f} 分钟（行情时钟，不代表实时到点）\n'
                          f'K线数据源: {source_desc} | 最新: {feed}\n'
                          f'图示: {LABELS[p.pattern_type.value]} | 最后锚点 {df.index[p.points[-1].index]:%m-%d %H:%M} ET\n'
                          f'行情截止 {tf_end:%m-%d %H:%M} ET | 原版: ajaygm18/chart')
