@@ -16,18 +16,20 @@
         "d2c5b81835523d550949b219b1dc4a2eda6bdc36d37bf4b45b8ce2d2cb2c220e",
         "ca3fbd38d2d83d1f1a95d6e83776246be6e0ba587dff775d761e0f58b6530c1b",
         "b8e3c35ec640207a0671ce3f93932fe763b247dbc9d245ad0fc888e8cd9e4e39",
-        "82b8b5169590f020c40b2843e80aaaddce6778e95347c174fd3d615f1b2ce968"
+        "82b8b5169590f020c40b2843e80aaaddce6778e95347c174fd3d615f1b2ce968",
+        "07e2e5797186817e2bdb9248663204976162b36e461a74497433fc148613c471"
       ],
-      "last_bar": "2026-12-08T08:35:00-05:00",
+      "last_bar": "2026-12-08T09:50:00-05:00",
       "data_mode": "basic_hybrid"
     },
     "IWM": {
       "seen": [
         "8b311820f729f4f2ff3254e3d2813fa8f43745bc949e6b0c780f8b06f8f6bb42",
         "5bb57fc8627c0aba35796bc04f97e044921236116339fcb0a457d3c77b176dae",
-        "2a24cb98e2b7ed134251566d65a225a3e66d067c0870b160aa50268de19822b7"
+        "2a24cb98e2b7ed134251566d65a225a3e66d067c0870b160aa50268de19822b7",
+        "8ffe4dc38ce0684650a26464f6c794cc8226be26db57596308289c21064e5cd3"
       ],
-      "last_bar": "2026-12-08T08:35:00-05:00",
+      "last_bar": "2026-12-08T09:50:00-05:00",
       "data_mode": "basic_hybrid"
     },
     "QQQ:10m": {
@@ -51,12 +53,12 @@
     },
     "IWM:10m": {
       "seen": [],
-      "last_bar": "2026-12-08T08:30:00-05:00",
+      "last_bar": "2026-12-08T09:40:00-05:00",
       "data_mode": "basic_hybrid"
     },
     "IWM:15m": {
       "seen": [],
-      "last_bar": "2026-12-08T08:15:00-05:00",
+      "last_bar": "2026-12-08T09:30:00-05:00",
       "data_mode": "basic_hybrid"
     }
   }
