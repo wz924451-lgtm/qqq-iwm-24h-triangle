@@ -1,0 +1,58 @@
+name: QQQ calendar via existing Alpaca
+'on':
+  schedule:
+    - cron: '1-56/5 9-15 * * 1-5'
+      timezone: 'America/New_York'
+  workflow_dispatch:
+    inputs:
+      mode:
+        type: choice
+        options: [check, self-test, dry-run, scan]
+        default: check
+permissions:
+  contents: read
+concurrency:
+  group: qqq-calendar-existing-keys
+  cancel-in-progress: false
+jobs:
+  scan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          repository: wz924451-lgtm/spx-qqq-calendar
+          ref: main
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+          cache: pip
+      - run: pip install -r requirements.txt
+      - name: State day
+        id: day
+        run: echo "date=$(TZ=America/New_York date +%F)" >> "$GITHUB_OUTPUT"
+      - name: Restore sent event codes
+        uses: actions/cache/restore@v4
+        with:
+          path: .live_state.json
+          key: qqq-calendar-existing-v17-${{ steps.day.outputs.date }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: qqq-calendar-existing-v17-${{ steps.day.outputs.date }}-
+      - name: Cloud scan
+        env:
+          ALPACA_API_KEY: ${{ secrets.ALPACA_API_KEY }}
+          ALPACA_SECRET_KEY: ${{ secrets.ALPACA_SECRET_KEY }}
+          DISCORD_WEBHOOK: ${{ secrets.CALENDAR_DISCORD_WEBHOOK }}
+          MODE: ${{ inputs.mode || 'scan' }}
+        run: |
+          if [ "$MODE" = scan ] && [ -z "$DISCORD_WEBHOOK" ]; then
+            echo "CALENDAR_DISCORD_WEBHOOK is missing; no notifications sent"
+            exit 0
+          fi
+          python spx_live.py --mode "$MODE"
+      - name: Save sent codes only
+        if: always() && hashFiles('.live_state.json') != ''
+        uses: actions/cache/save@v4
+        with:
+          path: .live_state.json
+          key: qqq-calendar-existing-v17-${{ steps.day.outputs.date }}-${{ github.run_id }}-${{ github.run_attempt }}
